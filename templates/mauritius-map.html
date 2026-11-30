@@ -3,6 +3,7 @@
 {% block head %}
 <script src="https://cdn.tailwindcss.com"></script>
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="{{ path }}assets/pwa-512.png">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
     rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
@@ -100,6 +101,22 @@
         <p id="soundHint" class="px-4 text-center text-xs font-medium text-amber-600 mt-1 hidden">
             &#128263; Tap anywhere once to enable sound (iOS / browser rule)
         </p>
+
+        <!-- prominent location warning -->
+        <div id="geoWarn"
+            class="hidden mx-4 mt-3 sm:mx-0 bg-red-600 text-white rounded-2xl px-4 py-3 shadow-2xl flex items-center gap-3 ring-4 ring-red-200">
+            <span class="text-2xl shrink-0">&#9888;&#65039;</span>
+            <div class="flex-1 min-w-0">
+                <div class="font-extrabold text-sm uppercase tracking-wide leading-tight">Location not
+                    working</div>
+                <div id="geoWarnMsg" class="text-xs text-red-100 mt-0.5 leading-snug">No speed or camera
+                    warnings without location.</div>
+            </div>
+            <button id="geoRetry"
+                class="shrink-0 bg-white text-red-700 text-xs font-extrabold px-4 py-2.5 rounded-xl active:scale-95 transition">
+                Retry
+            </button>
+        </div>
 
         <!-- MAP: central, full-bleed on mobile -->
         <div id="mapWrap" class="relative -mx-0 sm:mx-0 mt-3 sm:mt-4 bg-slate-900 overflow-hidden sm:rounded-2xl">
@@ -245,6 +262,20 @@
                 <span class="text-[10px] font-bold uppercase tracking-wide">Install</span>
             </button>
         </div>
+    </div>
+</div>
+
+<!-- iOS install help (Safari has no beforeinstallprompt) -->
+<div id="installHelp"
+    class="hidden fixed inset-0 z-[1400] bg-slate-900/60 backdrop-blur-sm items-center justify-center p-6">
+    <div class="bg-white rounded-2xl p-6 max-w-xs w-full text-center shadow-2xl">
+        <div class="text-3xl mb-2">&#128228;</div>
+        <h3 class="font-extrabold text-slate-900 mb-3">Install the app</h3>
+        <p class="text-sm text-slate-600 mb-1">1. Tap <b>Share</b> in Safari (square with arrow)</p>
+        <p class="text-sm text-slate-600 mb-4">2. Choose <b>Add to Home Screen</b></p>
+        <button id="installHelpClose"
+            class="w-full py-2.5 rounded-xl bg-slate-900 text-white font-bold text-sm active:scale-95 transition">Got
+            it</button>
     </div>
 </div>
 
@@ -399,6 +430,8 @@
     const beepLabel = document.getElementById('beepLabel');
     const geoStatus = document.getElementById('geoStatus');
     const soundHint = document.getElementById('soundHint');
+    const geoWarn = document.getElementById('geoWarn');
+    const geoWarnMsg = document.getElementById('geoWarnMsg');
     let watchId = null;
     let lastBeep = 0;
     let audioCtx = null;
@@ -532,6 +565,9 @@
 
     function onPosition(pos) {
         const { latitude, longitude, speed } = pos.coords;
+        /* got a fix - kill any location warning */
+        geoWarn.classList.add('hidden');
+        geoWarn.classList.remove('flex');
         updateUserMarker(pos);
 
         let nearest = null;
@@ -569,15 +605,31 @@
     }
 
     function onGeoError(err) {
-        geoStatus.classList.remove('hidden');
-        geoStatus.textContent = 'Location unavailable (' + (err && err.message ? err.message : 'denied') + '). Beep off.';
+        const code = err && err.code;
+        let msg;
+        if (code === 1) {
+            msg = 'Location is blocked for this site. Tap the icon in the address bar, allow location, then Retry.';
+        } else if (code === 3) {
+            msg = 'No GPS fix - turn on Location Services in your phone Settings, then Retry.';
+        } else {
+            msg = 'Cannot get your position. Check location is on, then Retry.';
+        }
+        geoWarnMsg.textContent = msg;
+        geoWarn.classList.remove('hidden');
+        geoWarn.classList.add('flex');
+        speedVal.textContent = '–';
         stopBeep();
     }
 
+    document.getElementById('geoRetry').addEventListener('click', () => {
+        if (watchId === null) startBeep();
+    });
+
     function startBeep() {
         if (!('geolocation' in navigator)) {
-            geoStatus.classList.remove('hidden');
-            geoStatus.textContent = 'Geolocation not supported here.';
+            geoWarnMsg.textContent = 'This browser has no location support - speed and warnings unavailable.';
+            geoWarn.classList.remove('hidden');
+            geoWarn.classList.add('flex');
             return;
         }
         startWatch();
@@ -642,27 +694,60 @@
     /* ---------- PWA: install + service worker ---------- */
     let deferredInstall = null;
     const installBtn = document.getElementById('installBtn');
+    const installHelp = document.getElementById('installHelp');
+    const installHelpClose = document.getElementById('installHelpClose');
+
+    function showInstallBtn() {
+        installBtn.classList.remove('hidden');
+        installBtn.classList.add('flex');
+    }
+
+    function hideInstallBtn() {
+        installBtn.classList.add('hidden');
+        installBtn.classList.remove('flex');
+    }
 
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
         deferredInstall = e;
-        installBtn.classList.remove('hidden');
-        installBtn.classList.add('flex');
+        showInstallBtn();
     });
 
     installBtn.addEventListener('click', async () => {
-        if (!deferredInstall) return;
-        deferredInstall.prompt();
-        await deferredInstall.userChoice;
-        deferredInstall = null;
-        installBtn.classList.add('hidden');
-        installBtn.classList.remove('flex');
+        if (deferredInstall) {
+            deferredInstall.prompt();
+            await deferredInstall.userChoice;
+            deferredInstall = null;
+            hideInstallBtn();
+            return;
+        }
+        /* iOS: no install prompt API - teach manual add-to-home-screen */
+        installHelp.classList.remove('hidden');
+        installHelp.classList.add('flex');
     });
 
-    window.addEventListener('appinstalled', () => {
-        installBtn.classList.add('hidden');
-        installBtn.classList.remove('flex');
+    installHelpClose.addEventListener('click', () => {
+        installHelp.classList.add('hidden');
+        installHelp.classList.remove('flex');
     });
+    installHelp.addEventListener('click', (e) => {
+        if (e.target === installHelp) {
+            installHelp.classList.add('hidden');
+            installHelp.classList.remove('flex');
+        }
+    });
+
+    window.addEventListener('appinstalled', hideInstallBtn);
+
+    /* iOS / iPadOS: button must show without beforeinstallprompt */
+    (function () {
+        const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const isStandalone = window.matchMedia('(display-mode: standalone)').matches ||
+            navigator.standalone === true;
+        if (isIOS && !isStandalone) showInstallBtn();
+        if (isStandalone) hideInstallBtn();
+    })();
 
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
