@@ -102,6 +102,22 @@
             &#128263; Tap anywhere once to enable sound (iOS / browser rule)
         </p>
 
+        <!-- prominent location warning -->
+        <div id="geoWarn"
+            class="hidden mx-4 mt-3 sm:mx-0 bg-red-600 text-white rounded-2xl px-4 py-3 shadow-2xl flex items-center gap-3 ring-4 ring-red-200">
+            <span class="text-2xl shrink-0">&#9888;&#65039;</span>
+            <div class="flex-1 min-w-0">
+                <div class="font-extrabold text-sm uppercase tracking-wide leading-tight">Location not
+                    working</div>
+                <div id="geoWarnMsg" class="text-xs text-red-100 mt-0.5 leading-snug">No speed or camera
+                    warnings without location.</div>
+            </div>
+            <button id="geoRetry"
+                class="shrink-0 bg-white text-red-700 text-xs font-extrabold px-4 py-2.5 rounded-xl active:scale-95 transition">
+                Retry
+            </button>
+        </div>
+
         <!-- MAP: central, full-bleed on mobile -->
         <div id="mapWrap" class="relative -mx-0 sm:mx-0 mt-3 sm:mt-4 bg-slate-900 overflow-hidden sm:rounded-2xl">
             <div id="map"></div>
@@ -414,6 +430,8 @@
     const beepLabel = document.getElementById('beepLabel');
     const geoStatus = document.getElementById('geoStatus');
     const soundHint = document.getElementById('soundHint');
+    const geoWarn = document.getElementById('geoWarn');
+    const geoWarnMsg = document.getElementById('geoWarnMsg');
     let watchId = null;
     let lastBeep = 0;
     let audioCtx = null;
@@ -547,6 +565,9 @@
 
     function onPosition(pos) {
         const { latitude, longitude, speed } = pos.coords;
+        /* got a fix - kill any location warning */
+        geoWarn.classList.add('hidden');
+        geoWarn.classList.remove('flex');
         updateUserMarker(pos);
 
         let nearest = null;
@@ -584,15 +605,31 @@
     }
 
     function onGeoError(err) {
-        geoStatus.classList.remove('hidden');
-        geoStatus.textContent = 'Location unavailable (' + (err && err.message ? err.message : 'denied') + '). Beep off.';
+        const code = err && err.code;
+        let msg;
+        if (code === 1) {
+            msg = 'Location is blocked for this site. Tap the icon in the address bar, allow location, then Retry.';
+        } else if (code === 3) {
+            msg = 'No GPS fix - turn on Location Services in your phone Settings, then Retry.';
+        } else {
+            msg = 'Cannot get your position. Check location is on, then Retry.';
+        }
+        geoWarnMsg.textContent = msg;
+        geoWarn.classList.remove('hidden');
+        geoWarn.classList.add('flex');
+        speedVal.textContent = '–';
         stopBeep();
     }
 
+    document.getElementById('geoRetry').addEventListener('click', () => {
+        if (watchId === null) startBeep();
+    });
+
     function startBeep() {
         if (!('geolocation' in navigator)) {
-            geoStatus.classList.remove('hidden');
-            geoStatus.textContent = 'Geolocation not supported here.';
+            geoWarnMsg.textContent = 'This browser has no location support - speed and warnings unavailable.';
+            geoWarn.classList.remove('hidden');
+            geoWarn.classList.add('flex');
             return;
         }
         startWatch();
